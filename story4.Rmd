@@ -1,0 +1,479 @@
+---
+title: "How Geography and Specialization Shape Data Practitioner Pay"
+author: "Mark Hamer"
+date: "2026-03-20"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+````{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  results = 'hide'
+)
+````
+
+```{css echo=FALSE}
+body {
+  font-family: Georgia, serif;
+  max-width: 900px;
+  margin: auto;
+  padding: 2rem;
+  color: #2C2C2A;
+}
+
+h1 {
+  color: #08306B;
+  font-size: 2rem;
+  border-bottom: 3px solid #08306B;
+  padding-bottom: 0.5rem;
+}
+
+h2 {
+  color: #08306B;
+  font-size: 1.4rem;
+  margin-top: 2.5rem;
+}
+
+blockquote {
+  background: #EFF5FB;
+  border-left: 4px solid #08306B;
+  padding: 1rem 1.5rem;
+  border-radius: 4px;
+  font-size: 0.9rem;
+}
+
+strong {
+  color: #08306B;
+  font-size: 1.1rem;
+}
+
+p {
+  line-height: 1.8;
+  font-size: 1rem;
+}
+```
+
+
+
+
+## Introduction
+This analysis examines salary variation across five data roles, Data Architect, Data Engineer, Data Scientist, Business Analyst, and Data Analyst, using occupational wage estimates from the U.S. Bureau of Labor Statistics Occupational Employment and Wage Statistics (OEWS) program, May 2024. Data were collected at the state level and aggregated by Census region. The goal is to document how compensation differs by both role specialization and geography across the United States.
+
+### This analysis uses a visual selection framework. I tried matching chart types to the structure of the data. State-level data is summarized at the regional level in Chart 3 to maintain readability across 50 states.
+
+> **A note on job classifications:** Because several industry job 
+> titles do not map cleanly onto OEWS occupational categories, some roles are 
+> represented using the closest available BLS occupation codes. Data Engineer 
+> is proxied by Software Developers (SOC 15-1252), Data Analyst by Operations 
+> Research Analysts (15-2031), and Business Analyst by Management Analysts 
+> (13-1111). Data Architect maps to Database Architects (15-1243) and Data 
+> Scientist to Data Scientists (15-2051) — both reasonably direct matches. 
+> The Software Developers category in particular is broader than data 
+> engineering specifically and may introduce some upward bias in those estimates.
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(tidytext)
+
+data_raw <- read_excel("~/Desktop/coding/608/story 4/state_M2024_dl.xlsx")
+
+glimpse(data_raw)
+```
+
+```{r}
+soc_codes <- c("15-2051",  # Data Scientists
+               "15-1252",  # Software Developers (Data Engineer proxy)
+               "15-2031",  # Operations Research Analysts (Data Analyst proxy)
+               "13-1111",  # Management Analysts (Business Analyst proxy)
+               "15-1243")  # Database Architects (Data Architect proxy)
+
+data_clean <- data_raw %>%
+  filter(OCC_CODE %in% soc_codes) %>%
+  filter(AREA_TYPE == "2") %>%           # state-level rows only
+  select(state = AREA_TITLE,
+         soc   = OCC_CODE,
+         role  = OCC_TITLE,
+         mean_salary = A_MEAN) %>%
+  mutate(mean_salary = as.numeric(mean_salary)) %>%
+  filter(!is.na(mean_salary))            # drop suppressed values (*)
+
+glimpse(data_clean)
+count(data_clean, role)
+```
+
+```{r}
+data_clean <- data_clean %>%
+  mutate(role = case_when(
+    soc == "15-2051" ~ "Data Scientist",
+    soc == "15-1252" ~ "Data Engineer",
+    soc == "15-2031" ~ "Data Analyst",
+    soc == "13-1111" ~ "Business Analyst",
+    soc == "15-1243" ~ "Data Architect",
+    TRUE ~ role
+  ))
+
+# Confirm new labels
+count(data_clean, role)
+```
+
+```{r}
+# SOC codes and role labels
+soc_codes <- c("15-2051", "15-1252", "15-2031", "13-1111", "15-1243")
+
+# Function to load and filter one year
+load_year <- function(filename, year) {
+  read_excel(paste0("~/Desktop/coding/608/story 4/", filename)) %>%
+    filter(OCC_CODE %in% soc_codes) %>%
+    filter(AREA_TYPE == "2") %>%
+    select(state = AREA_TITLE,
+           soc   = OCC_CODE,
+           role  = OCC_TITLE,
+           mean_salary = A_MEAN) %>%
+    mutate(
+      mean_salary = as.numeric(mean_salary),
+      year = year
+    ) %>%
+    filter(!is.na(mean_salary))
+}
+
+# Load all three years
+data_all <- bind_rows(
+  load_year("state_M2022_dl.xlsx", 2022),
+  load_year("state_M2023_dl.xlsx", 2023),
+  load_year("state_M2024_dl.xlsx", 2024)
+) %>%
+  mutate(role = case_when(
+    soc == "15-2051" ~ "Data Scientist",
+    soc == "15-1252" ~ "Data Engineer",
+    soc == "15-2031" ~ "Data Analyst",
+    soc == "13-1111" ~ "Business Analyst",
+    soc == "15-1243" ~ "Data Architect",
+    TRUE ~ role
+  ))
+
+# Check
+count(data_all, year, role)
+```
+
+```{r}
+# Assign states to regions
+region_lookup <- c(
+  "Connecticut" = "Northeast", "Maine" = "Northeast", "Massachusetts" = "Northeast",
+  "New Hampshire" = "Northeast", "Rhode Island" = "Northeast", "Vermont" = "Northeast",
+  "New Jersey" = "Northeast", "New York" = "Northeast", "Pennsylvania" = "Northeast",
+  "Illinois" = "Midwest", "Indiana" = "Midwest", "Michigan" = "Midwest",
+  "Ohio" = "Midwest", "Wisconsin" = "Midwest", "Iowa" = "Midwest",
+  "Kansas" = "Midwest", "Minnesota" = "Midwest", "Missouri" = "Midwest",
+  "Nebraska" = "Midwest", "North Dakota" = "Midwest", "South Dakota" = "Midwest",
+  "Delaware" = "South", "Florida" = "South", "Georgia" = "South",
+  "Maryland" = "South", "North Carolina" = "South", "South Carolina" = "South",
+  "Virginia" = "South", "West Virginia" = "South", "Alabama" = "South",
+  "Kentucky" = "South", "Mississippi" = "South", "Tennessee" = "South",
+  "Arkansas" = "South", "Louisiana" = "South", "Oklahoma" = "South",
+  "Texas" = "South", "Arizona" = "West", "Colorado" = "West",
+  "Idaho" = "West", "Montana" = "West", "Nevada" = "West",
+  "New Mexico" = "West", "Utah" = "West", "Wyoming" = "West",
+  "Alaska" = "West", "California" = "West", "Hawaii" = "West",
+  "Oregon" = "West", "Washington" = "West", "District of Columbia" = "Northeast"
+)
+
+# Add region column and summarise
+region_data <- data_clean %>%
+  mutate(region = region_lookup[state]) %>%
+  filter(!is.na(region)) %>%
+  group_by(region, role) %>%
+  summarise(avg_salary = mean(mean_salary, na.rm = TRUE), .groups = "drop")
+
+# Check
+region_data
+```
+
+## Chart 1 - Data Architects and Engineers Lead Data Role Pay
+
+```{r}
+national_avg <- data_clean %>%
+  group_by(role) %>%
+  summarise(avg_salary = mean(mean_salary, na.rm = TRUE)) %>%
+  arrange(desc(avg_salary))
+
+ggplot(national_avg, aes(x = reorder(role, avg_salary), y = avg_salary)) +
+  geom_col(fill = "#2C6FAC", width = 0.6) +
+  geom_text(aes(label = scales::dollar(round(avg_salary, -3))),
+            hjust = -0.1, size = 3.5, color = "gray30") +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::dollar_format(),
+    limits = c(0, 160000)
+  ) +
+  labs(
+    title = "Average Annual Salary by Data Role",
+    subtitle = "Mean salary across 50 U.S. states, May 2024",
+    x = NULL,
+    y = "Mean Annual Salary",
+    caption = "Source: U.S. Bureau of Labor Statistics, OEWS May 2024"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "gray50", size = 10),
+    axis.text.y = element_text(size = 11)
+  )
+```
+
+## Key Finding - Chart 1 
+Across the U.S., Data Architects and Data Engineers earn the most — 
+Data Analysts the least — a gap of roughly $35,000 between the top 
+and bottom roles.
+
+## Chart 2 — Highest and Lowest Paying States
+
+```{r fig.width=10, fig.height=6}
+# Top 5 and bottom 5 states per role
+top_bottom_role <- data_clean %>%
+  group_by(role) %>%
+  arrange(desc(mean_salary)) %>%
+  mutate(rank_group = case_when(
+    row_number() <= 5 ~ "Top 5",
+    row_number() >= n() - 4 ~ "Bottom 5",
+    TRUE ~ NA_character_
+  )) %>%
+  filter(!is.na(rank_group)) %>%
+  ungroup() %>%
+  mutate(state_role = reorder_within(state, mean_salary, role))
+# National average per role (needed for top_bottom)
+state_avg <- data_clean %>%
+  group_by(state) %>%
+  summarise(avg_salary = mean(mean_salary, na.rm = TRUE)) %>%
+  arrange(desc(avg_salary))
+
+top_bottom <- bind_rows(
+  head(state_avg, 10) %>% mutate(group = "Top 10"),
+  tail(state_avg, 10) %>% mutate(group = "Bottom 10")
+) %>%
+  mutate(state = reorder(state, avg_salary))
+ggplot(top_bottom, aes(x = avg_salary, y = state, color = group)) +
+  geom_point(size = 4) +
+  geom_segment(aes(x = 80000, xend = avg_salary, y = state, yend = state),
+               linewidth = 0.5, alpha = 0.4) +
+  scale_color_manual(
+    values = c("Top 10" = "#08306B", "Bottom 10" = "#9ECAE1"),
+    name = NULL
+  ) +
+  scale_x_continuous(
+    labels = scales::dollar_format(),
+    limits = c(80000, 160000)
+  ) +
+  labs(
+    title = "Highest- and Lowest-Paying States Across Five Data Roles",
+    subtitle = "Simple average of mean salaries across five data roles, May 2024",
+    x = "Mean Annual Salary",
+    y = NULL,
+    caption = "Source: U.S. Bureau of Labor Statistics, OEWS May 2024\nNote: States averaged across available role-level salary estimates. Missing values excluded."
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "gray50", size = 10),
+    axis.text.y = element_text(size = 10),
+    legend.position = "right",
+    legend.text = element_text(size = 10)
+  )
+```
+
+
+## Key Finding — Chart 2
+**$65,000 gap** — California's average data role salary is nearly 
+$65,000 higher than Mississippi's. Coastal states dominate the 
+top 10 across every role examined.
+
+
+## Chart 3 — Regional Heatmap
+
+````{r fig.width=9, fig.height=6}
+# Deliberate role order by national average
+role_order <- region_data %>%
+  group_by(role) %>%
+  summarise(avg = mean(avg_salary)) %>%
+  arrange(desc(avg)) %>%
+  pull(role)
+
+region_data$role <- factor(region_data$role, levels = role_order)
+region_data$region <- factor(region_data$region,
+                             levels = c("South", "Midwest", "West", "Northeast"))
+
+ggplot(region_data, aes(x = role, y = region, fill = avg_salary)) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(aes(label = scales::dollar(round(avg_salary, -3))),
+            size = 3.5, color = "white", fontface = "bold") +
+  scale_fill_gradient(
+    low = "#DEEBF7",
+    high = "#08306B",
+    labels = scales::dollar_format(),
+    name = "Mean Annual\nSalary"
+  ) +
+  labs(
+    title = "Northeast and West Lead Data Role Salaries",
+    subtitle = "Regional averages from state-level BLS OEWS data, May 2024",
+    x = NULL,
+    y = NULL,
+    caption = "Source: U.S. Bureau of Labor Statistics, OEWS May 2024\nNote: Values are simple averages of state mean salaries within each Census region."
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "gray50", size = 10),
+    axis.text.x = element_text(size = 10),
+    axis.text.y = element_text(size = 11),
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+````
+
+
+
+## Key Finding — Chart 3
+**$145,000** — Northeast Data Architects earn the most of any 
+role-region combination. The role hierarchy holds everywhere: 
+Data Architects out-earn Data Analysts regardless of region.
+
+
+````{r include=FALSE}
+top_bottom_role <- data_clean %>%
+  group_by(role) %>%
+  arrange(desc(mean_salary)) %>%
+  mutate(rank_group = case_when(
+    row_number() <= 5 ~ "Top 5",
+    row_number() >= n() - 4 ~ "Bottom 5",
+    TRUE ~ NA_character_
+  )) %>%
+  filter(!is.na(rank_group)) %>%
+  ungroup() %>%
+  mutate(state_role = reorder_within(state, mean_salary, role))
+
+top_bottom_spacer <- top_bottom_role %>%
+  group_by(role) %>%
+  group_modify(~ {
+    top <- filter(.x, rank_group == "Top 5")
+    bottom <- filter(.x, rank_group == "Bottom 5")
+    spacer <- tibble(
+      state = " ",
+      mean_salary = NA,
+      rank_group = "Top 5",
+      state_role = paste0(" ___", unique(.x$role))
+    )
+    bind_rows(top, spacer, bottom)
+  }) %>%
+  ungroup() %>%
+  mutate(state_role = reorder_within(state, mean_salary, role))
+````
+
+
+
+## Chart 4a — State Pay Extremes by Role
+```{r fig.width=9, fig.height=7}
+top_bottom_spacer %>%
+  filter(role %in% c("Business Analyst", "Data Analyst", "Data Architect")) %>%
+  ggplot(aes(x = mean_salary, y = state_role, color = rank_group)) +
+  geom_point(size = 4, na.rm = TRUE) +
+  geom_segment(aes(x = 60000, xend = mean_salary,
+                   y = state_role, yend = state_role),
+               linewidth = 0.7, alpha = 0.3, na.rm = TRUE) +
+  facet_wrap(~ role, scales = "free_y", ncol = 1) +
+  scale_y_reordered() +
+  scale_x_continuous(
+    labels = scales::dollar_format(scale = 0.001, suffix = "k"),
+    limits = c(60000, 220000)
+  ) +
+  scale_color_manual(values = c("Top 5" = "#08306B", "Bottom 5" = "#9ECAE1")) +
+  labs(
+    title = "State Pay Extremes by Data Role",
+    subtitle = "Top and bottom 5 states, mean annual salary, May 2024",
+    x = "Mean Annual Salary", y = NULL,
+    caption = "Source: BLS OEWS May 2024 | Dark blue = top 5; light blue = bottom 5"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold", size = 12),
+    axis.text.y = element_text(size = 10),
+    axis.text.x = element_text(size = 9),
+    panel.spacing = unit(2, "lines"),
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "gray50", size = 9)
+  )
+```
+
+## Chart 4b — State Pay Extremes (Data Engineer, Data Scientist)
+
+```{r fig.width=9, fig.height=5}
+# Build top_bottom_role
+top_bottom_role <- data_clean %>%
+  group_by(role) %>%
+  arrange(desc(mean_salary)) %>%
+  mutate(rank_group = case_when(
+    row_number() <= 5 ~ "Top 5",
+    row_number() >= n() - 4 ~ "Bottom 5",
+    TRUE ~ NA_character_
+  )) %>%
+  filter(!is.na(rank_group)) %>%
+  ungroup() %>%
+  mutate(state_role = reorder_within(state, mean_salary, role))
+
+# Build top_bottom_spacer
+top_bottom_spacer <- top_bottom_role %>%
+  group_by(role) %>%
+  group_modify(~ {
+    top <- filter(.x, rank_group == "Top 5")
+    bottom <- filter(.x, rank_group == "Bottom 5")
+    spacer <- tibble(
+      state = " ",
+      mean_salary = NA,
+      rank_group = "Top 5",
+      state_role = paste0(" ___", unique(.x$role))
+    )
+    bind_rows(top, spacer, bottom)
+  }) %>%
+  ungroup() %>%
+  mutate(state_role = reorder_within(state, mean_salary, role))
+top_bottom_spacer %>%
+  filter(role %in% c("Data Engineer", "Data Scientist")) %>%
+  ggplot(aes(x = mean_salary, y = state_role, color = rank_group)) +
+  geom_point(size = 4, na.rm = TRUE) +
+  geom_segment(aes(x = 60000, xend = mean_salary,
+                   y = state_role, yend = state_role),
+               linewidth = 0.7, alpha = 0.3, na.rm = TRUE) +
+  facet_wrap(~ role, scales = "free_y", ncol = 1) +
+  scale_y_reordered() +
+  scale_x_continuous(
+    labels = scales::dollar_format(scale = 0.001, suffix = "k"),
+    limits = c(60000, 220000)
+  ) +
+  scale_color_manual(values = c("Top 5" = "#08306B", "Bottom 5" = "#9ECAE1")) +
+  labs(
+    x = "Mean Annual Salary", y = NULL,
+    caption = "Source: BLS OEWS May 2024 | Dark blue = top 5; light blue = bottom 5"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold", size = 12),
+    axis.text.y = element_text(size = 10),
+    axis.text.x = element_text(size = 9),
+    panel.spacing = unit(2, "lines")
+  )
+```
+
+
+## Key Finding — Chart 4a and 4b
+**Geographic spread widens at the top** — The pay gap between 
+highest and lowest states is largest for Data Engineer and Data 
+Architect roles, smallest for Data Analyst.
+
+
+## Conclusion 
+Data role salaries are shaped by two factors: what you do and where you do it. Technical roles pay more everywhere. Coastal states pay more for every role. The highest salaries sit where both align — a senior technical role in California or Massachusetts. These findings are descriptive and do not account for cost of living or industry sector. 
